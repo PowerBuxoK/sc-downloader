@@ -2,7 +2,7 @@ use regex::Regex;
 use std::{fmt::format, ops::Deref};
 
 use serde::Deserialize;
-const SC_KEY: &str = "cmgIawgsU6miJDulrCqmIYSIcnJUZeYQ";
+const SC_KEY: &str = "dH1Xed1fpITYonugor6sw39jvdq58M3h";
 const SC_API: &str = "https://api-v2.soundcloud.com/search/tracks";
 
 #[derive(Debug, Deserialize, Clone)]
@@ -90,12 +90,17 @@ pub fn searchup(query: &str, max_len: u32) -> SCResponse {
     let query = urlencoding::encode(query);
     let url = format!("{SC_API}?client_id={SC_KEY}&q={query}&limit={max_len}");
     println!("Requesting track list...");
-    let response: String = reqwest::blocking::get(url)
+    let response: String = reqwest::blocking::get(&url)
         .expect("Request error")
         .text()
         .expect("Cant get text");
 
-    serde_json::from_str::<SCResponse>(&response).expect("JSON was not well-formatted")
+    serde_json::from_str::<SCResponse>(&response).unwrap_or_else(|err| {
+        panic!(
+            "JSON was not well-formatted\nURL:{}\nJSON:\n{}\nError:{}",
+            &url, response, err
+        )
+    })
 }
 
 pub fn searchup_track(query: &str) -> Option<SCTrack> {
