@@ -45,24 +45,26 @@ pub struct SCDlResult {
 }
 
 impl SCTrack {
-    pub fn getmp3_dl(&self) -> String {
-        let url = self
+    pub fn getmp3_dl(&self) -> (String, u64) {
+        let tt = self
             .media
             .transcodings
             .clone()
             .into_iter()
             .find(|v| v.format.protocol == "progressive" && v.preset.contains("mp3"))
-            .expect("No mp3 dl link found!")
-            .url;
+            .expect("No mp3 dl link found!");
 
-        let response: String = reqwest::blocking::get(url + &(format!("?client_id={SC_KEY}")))
+        let response: String = reqwest::blocking::get(tt.url + &(format!("?client_id={SC_KEY}")))
             .expect("Request error")
             .text()
             .expect("Cant get text");
 
-        serde_json::from_str::<SCDlResult>(&response)
-            .expect("JSON err")
-            .url
+        (
+            serde_json::from_str::<SCDlResult>(&response)
+                .expect("JSON err")
+                .url,
+            tt.duration,
+        )
     }
     pub fn gen_filename(&self) -> String {
         let re = Regex::new("[a-z0-9- !@#$%^()]").unwrap();
