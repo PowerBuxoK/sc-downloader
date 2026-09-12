@@ -40,6 +40,23 @@ fn main() {
             println!("Artwork link: {}", result.artwork_url);
             println!("Download link: {}", mp3_link.0);
         }
+        s if s == "dlm3u" => {
+            let result = scapi::searchup_track(argument).expect("No track found!");
+            let filename = result.gen_filename();
+            let mp3_link = result.getaac_dl();
+            println!("Found track:");
+            println!("Title: {}", result.title);
+            println!("Author: {}", result.user.username);
+            println!("Duration: {}sec", mp3_link.1 / 1000);
+            println!("Downloading track..");
+            let result = reqwest::blocking::get(mp3_link.0)
+                .expect("Download failed!")
+                .bytes()
+                .expect("Download failed!");
+            println!("Writing...");
+            let mut out = File::create(format!("./{filename}.m3u")).expect("failed to create file");
+            out.write_all(&result).expect("Failed to write balls");
+        }
         s if s == "dl" => {
             let result = scapi::searchup_track(argument).expect("No track found!");
             let filename = result.gen_filename();
