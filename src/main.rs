@@ -1,14 +1,23 @@
 use std::{
-    env,
-    fs::File,
+    env, fs,
     io::{self, Write},
-    process::exit,
+    println,
+    process::{Command, exit},
 };
 
 mod scapi;
 
+const SCKEY_PATH: &str = "soundcloud_key.txt";
+
 fn main() {
     let args: Vec<String> = env::args().collect();
+
+    fn sc_key() -> String {
+        let sc_key_full = fs::read_to_string(SCKEY_PATH)
+            .ok()
+            .expect("NO SOUNDCLOUD KEY FOUND, RUN sc-downloader keygen\n");
+        sc_key_full.trim().to_string()
+    }
 
     let program = args[0].split("/").last().expect("Somehow no program?!?!?");
     let mode = match args.get(1) {
@@ -19,18 +28,31 @@ fn main() {
         Some(v) => v,
     };
 
-    let argument = match args.get(2) {
-        None => {
-            println!("Bruh");
-            exit(-1);
-        }
-        Some(v) => v,
-    };
-
     match mode {
+        s if s == "help" || s == "--help" || s == "-h" => {
+            println!(
+                "
+Usage: 
+sc-downloader help              - Prints out this information
+sc-downloader keygen            - Fetches a new public SoundCloud key (and exports it to soundcloud_key.txt)
+sc-downloader searchup [name]   - Searches soundcloud for the specified name
+sc-downloader dlaac [name]      - Downloads an m3u playlist of a track and assembless it using ffmpeg.
+                                  You can add noffmpeg argument to disable the assembly and keep only the m3u file
+sc-downloader dlmp3 [name]      - Downloads an mp3 of a track
+"
+            )
+        }
+        s if s == "keygen" => {
+            let result = scapi::generate_key().unwrap();
+            println!("Key: {}", result);
+            println!("Key saved to {SCKEY_PATH}");
+            let mut out = fs::File::create(SCKEY_PATH).expect("failed to create file");
+            write!(out, "{}", result);
+        }
         s if s == "searchup" => {
-            let result = scapi::searchup_track(argument).expect("No track found!");
-            let mp3_link = result.getmp3_dl();
+            let result = scapi::searchup_track(&sc_key(), args.get(2).unwrap())
+                .expect("No track found or key expired!");
+            let mp3_link = result.getmp3_dl(&sc_key());
             println!("Found track:");
             println!("Title: {}", result.title);
             println!("Author: {}", result.user.username);
@@ -40,10 +62,11 @@ fn main() {
             println!("Artwork link: {}", result.artwork_url);
             println!("Download link: {}", mp3_link.0);
         }
-        s if s == "dlm3u" => {
-            let result = scapi::searchup_track(argument).expect("No track found!");
+        s if s == "dlaac" => {
+            let result = scapi::searchup_track(&sc_key(), args.get(2).unwrap())
+                .expect("No track found or key expired!");
             let filename = result.gen_filename();
-            let mp3_link = result.getaac_dl();
+            let mp3_link = result.getaac_dl(&sc_key());
             println!("Found track:");
             println!("Title: {}", result.title);
             println!("Author: {}", result.user.username);
@@ -54,13 +77,37 @@ fn main() {
                 .bytes()
                 .expect("Download failed!");
             println!("Writing...");
-            let mut out = File::create(format!("./{filename}.m3u")).expect("failed to create file");
+            let out_path_m3u = format!("./{filename}.m3u");
+            let mut out = fs::File::create(&out_path_m3u).expect("failed to create file");
             out.write_all(&result).expect("Failed to write balls");
+            let out_path_aac = format!("./{filename}.aac");
+            if args.get(3).is_some() && args.get(3).unwrap() == "noffmpeg" {
+                println!("Skipping AAC stitcing");
+            }
+            println!("Stitching an AAC together using FFMPEG");
+            Command::new("ffmpeg")
+                .args([
+                    "-protocol_whitelist",
+                    "file,http,https,tcp,tls",
+                    "-i",
+                    &out_path_m3u,
+                    "-c:a",
+                    "copy",
+                    &out_path_aac,
+                ])
+                .output()
+                .expect("FFMPEG export failed, keeping m3u playlist.");
+            println!("Stitching successful, deleting m3u playlist.");
+            fs::remove_file(out_path_m3u).expect("Removing m3u playlist somehow failed!");
         }
-        s if s == "dl" => {
-            let result = scapi::searchup_track(argument).expect("No track found!");
+        s if s == "dlmp3" => {
+            println!(
+                "[WARNING][WARNING][WARNING]\nSoundcloud probably got rid of mp3 encoding, so this option probably doesnt work!\n[WARNING][WARNING][WARNING]"
+            );
+            let result = scapi::searchup_track(&sc_key(), args.get(2).unwrap())
+                .expect("No track found or key expired!");
             let filename = result.gen_filename();
-            let mp3_link = result.getmp3_dl();
+            let mp3_link = result.getmp3_dl(&sc_key());
             println!("Found track:");
             println!("Title: {}", result.title);
             println!("Author: {}", result.user.username);
@@ -71,7 +118,8 @@ fn main() {
                 .bytes()
                 .expect("Download failed!");
             println!("Writing...");
-            let mut out = File::create(format!("./{filename}.mp3")).expect("failed to create file");
+            let mut out =
+                fs::File::create(format!("./{filename}.mp3")).expect("failed to create file");
             out.write_all(&result).expect("Failed to write balls");
         }
         _ => {

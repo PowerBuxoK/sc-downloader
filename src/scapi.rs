@@ -1,8 +1,8 @@
 use regex::Regex;
-use std::{fmt::format, ops::Deref};
+use std::{fmt::format, ops::Deref, println, str::FromStr};
 
 use serde::Deserialize;
-const SC_KEY: &str = "Pb72ranhoyt6gw7hM7TkzUItXlMWSNSo";
+// const SC_KEY: &str = "Pb72ranhoyt6gw7hM7TkzUItXlMWSNSo";
 const SC_API: &str = "https://api-v2.soundcloud.com/search/tracks";
 
 #[derive(Debug, Deserialize, Clone)]
@@ -58,7 +58,7 @@ fn get_last_number(s: &str) -> Option<&str> {
 }
 
 impl SCTrack {
-    pub fn getaac_dl(&self) -> (String, u64) {
+    pub fn getaac_dl(&self, sc_key: &str) -> (String, u64) {
         let mut tt: Vec<SCTranscoding> = self
             .media
             .transcodings
@@ -69,7 +69,7 @@ impl SCTrack {
         tt.sort_by_key(|a| -get_last_number(&a.preset).unwrap().parse::<i32>().unwrap());
 
         let response: String = reqwest::blocking::get(
-            tt.first().unwrap().clone().url + &(format!("?client_id={SC_KEY}")),
+            tt.first().unwrap().clone().url + &(format!("?client_id={sc_key}")),
         )
         .expect("Request error")
         .text()
@@ -83,7 +83,7 @@ impl SCTrack {
         )
     }
 
-    pub fn getmp3_dl(&self) -> (String, u64) {
+    pub fn getmp3_dl(&self, sc_key: &str) -> (String, u64) {
         let tt = self
             .media
             .transcodings
@@ -92,7 +92,7 @@ impl SCTrack {
             .find(|v| v.format.protocol == "progressive" && v.preset.contains("mp3"))
             .expect("No mp3 dl link found!");
 
-        let response: String = reqwest::blocking::get(tt.url + &(format!("?client_id={SC_KEY}")))
+        let response: String = reqwest::blocking::get(tt.url + &(format!("?client_id={sc_key}")))
             .expect("Request error")
             .text()
             .expect("Cant get text");
@@ -124,43 +124,46 @@ pub struct SCResponse {
     pub query_urn: String,
 }
 
-pub fn searchup(query: &str, max_len: u32) -> SCResponse {
+pub fn searchup(sc_key: &str, query: &str, max_len: u32) -> Option<SCResponse> {
     let query = urlencoding::encode(query);
-    let url = format!("{SC_API}?client_id={SC_KEY}&q={query}&limit={max_len}");
+    let url = format!("{SC_API}?client_id={sc_key}&q={query}&limit={max_len}");
     println!("Requesting track list...");
-    let response: String = reqwest::blocking::get(&url)
-        .expect("Request error")
-        .text()
-        .expect("Cant get text");
+    let response = reqwest::blocking::get(&url).ok()?;
+    let response_str: String = response.text().expect("Cant get text");
 
     println!("{url}");
 
-    serde_json::from_str::<SCResponse>(&response).unwrap_or_else(|err| {
-        panic!(
-            "JSON was not well-formatted\nURL:{}\nJSON:\n{}\nError:{}",
-            &url, response, err
-        )
-    })
+    serde_json::from_str::<SCResponse>(&response_str).ok()
 }
 
-pub fn searchup_track(query: &str) -> Option<SCTrack> {
-    let res = searchup(query, 1).collection;
-    res.into_iter().next()
+pub fn searchup_track(sc_key: &str, query: &str) -> Option<SCTrack> {
+    let res = searchup(sc_key, query, 1)?;
+    res.collection.into_iter().next()
 }
 
-pub fn obtain_api_key() -> String {
-    let response: String = reqwest::blocking::get("https://soundcloud.com/")
-        .expect("Request error")
+fn find_last_crossorigin(body: &str) -> Option<String> {
+    let mut start_char = body.rfind("<script crossorigin src=\"").unwrap();
+    start_char = start_char + body[start_char..body.len()].find("https").unwrap();
+    let end_char = start_char + body[start_char..body.len()].find("\"").unwrap();
+    Some(body[start_char..end_char].to_string())
+}
+
+fn find_client_id(body: &str) -> Option<String> {
+    let mut start_char = body.find("client_id:\"").unwrap();
+    let end_char = start_char + body[start_char + 12..body.len()].find("\"").unwrap() + 12;
+
+    start_char = start_char + body[start_char..body.len()].find("\"").unwrap() + 1;
+
+    Some(body[start_char..end_char].to_string())
+}
+
+pub fn generate_key() -> Option<String> {
+    let req = reqwest::blocking::get("https://soundcloud.com/").ok()?;
+    let txt = req.text().unwrap();
+    let crossorigin = find_last_crossorigin(&txt)?;
+    let crs_txt = reqwest::blocking::get(crossorigin)
+        .ok()?
         .text()
-        .expect("Cant extract text from response");
-
-    let res = response.split("<script crossorigin src=\"");
-
-    let urlreg = Regex::new(r"^https?:\/\/(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)$").unwrap();
-    for v in res {
-        let url = v.replace("\"></script>", "");
-        let res = url.split("\n").next().unwrap();
-    }
-
-    String::new()
+        .expect("Failed to get text from request");
+    find_client_id(&crs_txt)
 }
