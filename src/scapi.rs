@@ -144,10 +144,10 @@ pub fn searchup_track(sc_key: &str, query: &str) -> Option<SCTrack> {
 pub async fn get_track_by_url(sc_key: &str, url: &str) -> Option<SCTrack> {
     let url_enc = urlencoding::encode(url);
     let url = format!("{SC_API}/resolve?url={url_enc}&client_id={sc_key}");
-    println!("{url}");
+    // println!("{url}");
     let response = reqwest::get(&url).await.ok()?;
     let response_str: String = response.text().await.expect("Cant get text");
-    println!("{response_str}");
+    // println!("{response_str}");
 
     Some(serde_json::from_str::<SCTrack>(&response_str).expect("BRUH"))
 }
