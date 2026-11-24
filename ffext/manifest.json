@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Spedoznya_kozyavka",
+  "version": "6.2.1",
+  "browser_specific_settings": {
+    "gecko": { "id": "sc_downloader@example.com" }
+  },
+  "host_permissions": ["http://127.0.0.1:61112/*"],
+  "background": { "scripts": ["background.js"] },
+  "content_scripts": [
+    { "matches": ["https://soundcloud.com/*"], "js": ["content.js"] }
+  ]
+}
