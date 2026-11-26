@@ -89,12 +89,13 @@ pub async fn dl_aac_from_simple(key: &str, track: &SCSimplifiedTrack, no_ffmpeg:
         );
         return;
     }
+    print_track_metadata(full_track.as_ref().unwrap());
     dl_aac(key, &full_track.unwrap(), no_ffmpeg).await
 }
 
 pub async fn dl_playlist_aac(key: &str, playlist: &SCPlaylist, no_ffmpeg: bool) {
     println!("Downloading playlist to aac's!");
     for track in &playlist.tracks {
-        dl_aac_from_simple(key, &track, no_ffmpeg).await
+        dl_aac_from_simple(key, track, no_ffmpeg).await
     }
 }
