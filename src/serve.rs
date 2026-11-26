@@ -15,6 +15,7 @@ use crate::{
 struct DownloadParams {
     url: String,
     client_id: Option<String>,
+    noffmpeg: Option<String>,
 }
 
 pub async fn serve_server(client_id: &str, port: u16) {
@@ -35,7 +36,8 @@ async fn download_handler(
     Query(params): Query<DownloadParams>,
 ) -> Result<String, (StatusCode, String)> {
     println!("Got request!");
-    let cur_clid = params.client_id.unwrap_or(client_id);
+    let cur_noffmpeg = params.noffmpeg.as_ref().unwrap_or(&String::from("false")) == "true";
+    let cur_clid = params.client_id.as_ref().unwrap_or(&client_id);
     let url = &params.url;
     let trc = sc_resolve_url(cur_clid.as_str(), url).await;
     if trc.is_none() {
@@ -44,10 +46,10 @@ async fn download_handler(
     println!("ClID: {cur_clid}   URL: {url}");
     match trc.unwrap() {
         scapi::SCResolveResult::Track(track) => {
-            dl_aac(&cur_clid, &track, false).await;
+            dl_aac(cur_clid, &track, cur_noffmpeg).await;
         }
         scapi::SCResolveResult::Playlist(playlist) => {
-            dl_playlist_aac(&cur_clid, &playlist, false).await;
+            dl_playlist_aac(cur_clid, &playlist, cur_noffmpeg).await;
         }
     }
     Ok(String::from("Ok"))
