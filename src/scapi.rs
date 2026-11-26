@@ -30,7 +30,13 @@ pub struct SCMedia {
 }
 
 #[derive(Debug, Deserialize, Clone)]
+pub struct SCSimplifiedTrack {
+    pub id: u64,
+}
+
+#[derive(Debug, Deserialize, Clone)]
 pub struct SCTrack {
+    pub id: u64,
     pub title: String,
     pub artwork_url: Option<String>,
     pub description: Option<String>,
@@ -41,8 +47,23 @@ pub struct SCTrack {
 }
 
 #[derive(Debug, Deserialize, Clone)]
+pub struct SCPlaylist {
+    pub title: String,
+    pub artwork_url: Option<String>,
+    pub description: Option<String>,
+    pub genre: Option<String>,
+    pub user: SCUser,
+    pub tracks: Vec<SCSimplifiedTrack>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
 pub struct SCDlResult {
     pub url: String,
+}
+
+pub enum SCResolveResult {
+    Track(SCTrack),
+    Playlist(SCPlaylist),
 }
 
 fn get_last_number(s: &str) -> Option<&str> {
@@ -141,23 +162,38 @@ pub fn searchup_track(sc_key: &str, query: &str) -> Option<SCTrack> {
     res.collection.into_iter().next()
 }
 
-pub async fn get_track_by_url(sc_key: &str, url: &str) -> Option<SCTrack> {
+pub async fn sc_resolve_url(sc_key: &str, url: &str) -> Option<SCResolveResult> {
     let url_enc = urlencoding::encode(url);
     let url = format!("{SC_API}/resolve?url={url_enc}&client_id={sc_key}");
-    // println!("{url}");
+    println!("{url}");
     let response = reqwest::get(&url).await.ok()?;
     let response_str: String = response.text().await.expect("Cant get text");
-    // println!("{response_str}");
 
-    Some(serde_json::from_str::<SCTrack>(&response_str).expect("BRUH"))
+    let v: serde_json::Value = serde_json::from_str(&response_str).unwrap();
+    let kind = v.get("kind").and_then(|val| val.as_str())?;
+
+    match kind {
+        k if k == "track" => Some(SCResolveResult::Track(
+            serde_json::from_str::<SCTrack>(&response_str).expect("Malformed JSON"),
+        )),
+        k if k == "playlist" => Some(SCResolveResult::Playlist(
+            serde_json::from_str::<SCPlaylist>(&response_str).expect("Malformed JSON"),
+        )),
+        _ => None,
+    }
 }
 
-pub fn get_track_by_id(sc_key: &str, id: u64) -> Option<SCTrack> {
+pub async fn get_track_by_id(sc_key: &str, id: u64) -> Option<SCTrack> {
     let url = format!("{SC_API}/tracks/{id}?client_id={sc_key}");
-    let response = reqwest::blocking::get(&url).ok()?;
-    let response_str: String = response.text().expect("Cant get text");
+    let response = reqwest::get(&url).await.ok()?;
+    let response_str: String = response.text().await.expect("Cant get text");
 
-    Some(serde_json::from_str::<SCTrack>(&response_str).expect("BRUH"))
+    let res = serde_json::from_str::<SCTrack>(&response_str);
+    if res.is_err() {
+        println!("Failed to decode track at {}!", url);
+        println!("Error: {}", res.as_ref().err().unwrap());
+    }
+    res.ok()
 }
 
 fn find_last_crossorigin(body: &str) -> Option<String> {
@@ -177,7 +213,7 @@ fn find_client_id(body: &str) -> Option<String> {
 }
 
 pub fn generate_key() -> Option<String> {
-    let req = reqwest::blocking::get("https://soundcloud.com/").ok()?;
+    let req = reqwest::blocking::get("https://soundcloud.com/").expect("Request failed");
     let txt = req.text().unwrap();
     let crossorigin = find_last_crossorigin(&txt)?;
     let crs_txt = reqwest::blocking::get(crossorigin)

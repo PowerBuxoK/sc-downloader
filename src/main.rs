@@ -6,7 +6,11 @@ use std::{
 };
 
 use crate::{
-    downloader::dl_aac, downloader::print_track_metadata, downloader::sc_key, scapi::SCTrack,
+    downloader::{dl_aac, dl_playlist_aac, print_playlist_metadata, print_track_metadata, sc_key},
+    scapi::{
+        SCResolveResult::{self, Playlist, Track},
+        SCTrack,
+    },
     serve::serve_server,
 };
 
@@ -22,7 +26,7 @@ fn main() {
     let program = args[0].split("/").last().expect("Somehow no program?!?!?");
     let mode = match args.get(1) {
         None => {
-            println!("Explode yo dick and small your ass,\nget bent loser\nPENIS BLAST!");
+            println!("No argument");
             exit(-1);
         }
         Some(v) => v,
@@ -34,16 +38,18 @@ fn main() {
                 "
 Usage: 
 sc-downloader help              - Prints out this information
+sc-downloader serve             - Starts up a download server at port 61112
 sc-downloader keygen            - Fetches a new public SoundCloud key (and exports it to soundcloud_key.txt)
 sc-downloader searchup [name]   - Searches soundcloud for the specified name
-sc-downloader dlaac [name]      - Downloads an m3u playlist of a track and assembless it using ffmpeg.
+sc-downloader dlaac [name/url]  - Downloads an m3u playlist of a track and assembless it using ffmpeg.
                                   You can add noffmpeg argument to disable the assembly and keep only the m3u file
-sc-downloader dlmp3 [name]      - Downloads an mp3 of a track
+sc-downloader byurl [url]       - Gets track information from URL
+sc-downloader byid [url]        - Gets track information from its ID
 "
             )
         }
         s if s == "keygen" => {
-            let result = scapi::generate_key().unwrap();
+            let result = scapi::generate_key().expect("Key generation failure");
             println!("Key: {}", result);
             println!("Key saved to {SCKEY_PATH}");
             let mut out = fs::File::create(SCKEY_PATH).expect("failed to create file");
@@ -57,24 +63,33 @@ sc-downloader dlmp3 [name]      - Downloads an mp3 of a track
             });
         }
         s if s == "byid" => {
-            let track = scapi::get_track_by_id(
-                &sc_key(SCKEY_PATH),
-                args.get(2).unwrap().parse::<u64>().unwrap(),
-            )
-            .expect("Failed to get track by id");
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let track = rt
+                .block_on(scapi::get_track_by_id(
+                    &sc_key(SCKEY_PATH),
+                    args.get(2).unwrap().parse::<u64>().unwrap(),
+                ))
+                .expect("Failed to get track by id");
             println!("Metadata: ");
             print_track_metadata(&track);
         }
         s if s == "byurl" => {
             let rt = tokio::runtime::Runtime::new().unwrap();
             let track = rt
-                .block_on(scapi::get_track_by_url(
+                .block_on(scapi::sc_resolve_url(
                     &sc_key(SCKEY_PATH),
                     args.get(2).unwrap(),
                 ))
-                .expect("Failed to get track by url");
+                .expect("Failed to get track/playlist by url");
             println!("Metadata: ");
-            print_track_metadata(&track);
+            match track {
+                Playlist(playlist) => {
+                    print_playlist_metadata(&playlist);
+                }
+                Track(track) => {
+                    print_track_metadata(&track);
+                }
+            }
         }
         s if s == "searchup" => {
             let result = scapi::searchup_track(&sc_key(SCKEY_PATH), args.get(2).unwrap())
@@ -83,36 +98,38 @@ sc-downloader dlmp3 [name]      - Downloads an mp3 of a track
             print_track_metadata(&result);
         }
         s if s == "dlaac" => {
-            let result = scapi::searchup_track(&sc_key(SCKEY_PATH), args.get(2).unwrap())
-                .expect("No track found or key expired!");
-            println!("Found track!");
-            print_track_metadata(&result);
             let rt = tokio::runtime::Runtime::new().unwrap();
-            rt.block_on(dl_aac(
-                &sc_key(SCKEY_PATH),
-                &result,
-                args.get(3).is_some_and(|arg| arg == "noffmpeg"),
-            ));
-        }
-        s if s == "dlmp3" => {
-            println!(
-                "[WARNING][WARNING][WARNING]\nSoundcloud probably got rid of mp3 encoding, so this option probably doesnt work!\n[WARNING][WARNING][WARNING]"
-            );
-            let result = scapi::searchup_track(&sc_key(SCKEY_PATH), args.get(2).unwrap())
-                .expect("No track found or key expired!");
-            let filename = result.gen_filename();
-            let mp3_link = result.getmp3_dl(&sc_key(SCKEY_PATH));
-            println!("Found track:");
-            print_track_metadata(&result);
-            println!("Downloading track..");
-            let result = reqwest::blocking::get(mp3_link.0)
-                .expect("Download failed!")
-                .bytes()
-                .expect("Download failed!");
-            println!("Writing...");
-            let mut out =
-                fs::File::create(format!("./{filename}.mp3")).expect("failed to create file");
-            out.write_all(&result).expect("Failed to write balls");
+            let result = match args.get(2).unwrap() {
+                url if url.starts_with("https://soundcloud") => {
+                    rt.block_on(scapi::sc_resolve_url(&sc_key(SCKEY_PATH), url))
+                }
+                url => scapi::searchup_track(&sc_key(SCKEY_PATH), url)
+                    .map(scapi::SCResolveResult::Track),
+            }
+            .expect("No track found or key expired!");
+
+            match result {
+                Playlist(playlist) => {
+                    println!("Found playlist!");
+                    print_playlist_metadata(&playlist);
+                    let rt = tokio::runtime::Runtime::new().unwrap();
+                    rt.block_on(dl_playlist_aac(
+                        &sc_key(SCKEY_PATH),
+                        &playlist,
+                        args.get(3).is_some_and(|arg| arg == "noffmpeg"),
+                    ));
+                }
+                Track(track) => {
+                    println!("Found track!");
+                    print_track_metadata(&track);
+                    let rt = tokio::runtime::Runtime::new().unwrap();
+                    rt.block_on(dl_aac(
+                        &sc_key(SCKEY_PATH),
+                        &track,
+                        args.get(3).is_some_and(|arg| arg == "noffmpeg"),
+                    ));
+                }
+            }
         }
         _ => {
             println!("Invalid mode!");

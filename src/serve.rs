@@ -6,7 +6,10 @@ use axum::{
 };
 use serde::Deserialize;
 
-use crate::{downloader::dl_aac, scapi::get_track_by_url};
+use crate::{
+    downloader::{dl_aac, dl_playlist_aac},
+    scapi::{self, sc_resolve_url},
+};
 
 #[derive(Deserialize)]
 struct DownloadParams {
@@ -34,11 +37,18 @@ async fn download_handler(
     println!("Got request!");
     let cur_clid = params.client_id.unwrap_or(client_id);
     let url = &params.url;
-    let trc = get_track_by_url(cur_clid.as_str(), url).await;
+    let trc = sc_resolve_url(cur_clid.as_str(), url).await;
     if trc.is_none() {
         return Err((StatusCode::NOT_FOUND, "Not found".to_string()));
     }
     println!("ClID: {cur_clid}   URL: {url}");
-    dl_aac(&cur_clid, &trc.unwrap(), false).await;
+    match trc.unwrap() {
+        scapi::SCResolveResult::Track(track) => {
+            dl_aac(&cur_clid, &track, false).await;
+        }
+        scapi::SCResolveResult::Playlist(playlist) => {
+            dl_playlist_aac(&cur_clid, &playlist, false).await;
+        }
+    }
     Ok(String::from("Ok"))
 }
