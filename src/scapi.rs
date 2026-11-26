@@ -1,5 +1,5 @@
 use regex::Regex;
-use std::{fmt::format, ops::Deref, println, str::FromStr};
+use std::{cmp::Reverse, fmt::format, ops::Deref, println, str::FromStr};
 
 use serde::Deserialize;
 // const SC_KEY: &str = "Pb72ranhoyt6gw7hM7TkzUItXlMWSNSo";
@@ -66,21 +66,17 @@ pub enum SCResolveResult {
     Playlist(SCPlaylist),
 }
 
-fn get_last_number(s: &str) -> Option<&str> {
-    // Find the end byte index of the last digit block
-    let end = s.rfind(|c: char| c.is_ascii_digit())? + 1;
-
-    // Find the start byte index of that same digit block
-    let start = s[..end]
-        .rfind(|c: char| !c.is_ascii_digit())
-        .map(|idx| idx + 1)
-        .unwrap_or(0); // If no non-digit before it, start is 0
-
-    Some(&s[start..end])
+fn preset_bitrate(preset: &str) -> Option<u32> {
+    preset
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .map(|token| token.strip_suffix(['k', 'K']).unwrap_or(token))
+        .filter(|token| !token.is_empty() && token.chars().all(|c| c.is_ascii_digit()))
+        .filter_map(|token| token.parse::<u32>().ok())
+        .max()
 }
 
 impl SCTrack {
-    pub async fn getaac_dl(&self, sc_key: &str) -> (String, u64) {
+    pub async fn getaac_dl(&self, sc_key: &str) -> Option<(String, u64)> {
         let mut tt: Vec<SCTranscoding> = self
             .media
             .transcodings
@@ -88,22 +84,49 @@ impl SCTrack {
             .filter(|v| v.preset.contains("aac"))
             .cloned()
             .collect();
-        tt.sort_by_key(|a| -get_last_number(&a.preset).unwrap().parse::<i32>().unwrap());
 
-        let response: String =
-            reqwest::get(tt.first().unwrap().clone().url + &(format!("?client_id={sc_key}")))
-                .await
-                .expect("Request error")
-                .text()
-                .await
-                .expect("Cant get text");
+        if tt.is_empty() {
+            println!(
+                "No AAC transcoding found for track {} ({}), skipping",
+                self.id, self.title
+            );
+            return None;
+        }
 
-        (
-            serde_json::from_str::<SCDlResult>(&response)
-                .expect("JSON err")
-                .url,
-            tt.first().unwrap().duration,
-        )
+        tt.sort_by_key(|a| Reverse(preset_bitrate(&a.preset).unwrap_or(0)));
+        let best = tt.first().unwrap();
+        println!(
+            "Chosen transcoding {} ({} kbps)",
+            best.preset,
+            preset_bitrate(&best.preset).unwrap_or(0)
+        );
+
+        let response = match reqwest::get(best.url.clone() + &format!("?client_id={sc_key}")).await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                println!("Request error for track {}: {}", self.id, e);
+                return None;
+            }
+        };
+
+        let response: String = match response.text().await {
+            Ok(v) => v,
+            Err(e) => {
+                println!("Cant get text for track {}: {}", self.id, e);
+                return None;
+            }
+        };
+
+        let dl = match serde_json::from_str::<SCDlResult>(&response) {
+            Ok(v) => v,
+            Err(e) => {
+                println!("JSON err for track {}: {}", self.id, e);
+                return None;
+            }
+        };
+
+        Some((dl.url, best.duration))
     }
 
     pub fn getmp3_dl(&self, sc_key: &str) -> (String, u64) {

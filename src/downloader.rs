@@ -43,27 +43,53 @@ pub fn print_playlist_metadata(playlist: &SCPlaylist) {
     );
 }
 
-pub async fn dl_aac(key: &str, track: &SCTrack, no_ffmpeg: bool) {
+pub enum DlOutcome {
+    Done,
+    Skipped,
+    Fatal,
+}
+
+pub async fn dl_aac(key: &str, track: &SCTrack, no_ffmpeg: bool) -> DlOutcome {
     let filename = track.gen_filename();
-    let m3u_link = track.getaac_dl(key).await;
+    let Some((m3u_link, _)) = track.getaac_dl(key).await else {
+        return DlOutcome::Skipped;
+    };
     println!("Downloading track to m3u...");
-    let result = reqwest::get(m3u_link.0)
-        .await
-        .expect("Download failed!")
-        .bytes()
-        .await
-        .expect("Download failed!");
+    let response = match reqwest::get(m3u_link).await {
+        Ok(v) => v,
+        Err(e) => {
+            println!("Download failed: {e}");
+            return DlOutcome::Skipped;
+        }
+    };
+    let result = match response.bytes().await {
+        Ok(v) => v,
+        Err(e) => {
+            println!("Download failed: {e}");
+            return DlOutcome::Skipped;
+        }
+    };
     println!("Writing...");
     let out_path_m3u = format!("./{filename}.m3u");
-    let mut out = fs::File::create(&out_path_m3u).expect("failed to create file");
-    out.write_all(&result).expect("Failed to write balls");
+    let mut out = match fs::File::create(&out_path_m3u) {
+        Ok(v) => v,
+        Err(e) => {
+            println!("Failed to create {out_path_m3u}: {e}");
+            return DlOutcome::Skipped;
+        }
+    };
+    if let Err(e) = out.write_all(&result) {
+        println!("Failed to write {out_path_m3u}: {e}");
+        fs::remove_file(&out_path_m3u).ok();
+        return DlOutcome::Skipped;
+    }
     if no_ffmpeg {
         println!("Skipping AAC stitching, keeping m3u playlist at {out_path_m3u}");
-        return;
+        return DlOutcome::Done;
     }
     let out_path_aac = format!("./{filename}.aac");
     println!("Stitching an AAC together using FFMPEG");
-    Command::new("ffmpeg")
+    let ffmpeg = match Command::new("ffmpeg")
         .args([
             "-protocol_whitelist",
             "file,http,https,tcp,tls",
@@ -74,28 +100,65 @@ pub async fn dl_aac(key: &str, track: &SCTrack, no_ffmpeg: bool) {
             &out_path_aac,
         ])
         .output()
-        .expect("FFMPEG export failed, keeping m3u playlist.");
+    {
+        Ok(v) => v,
+        Err(e) => {
+            println!("FFMPEG could not be started: {e}");
+            println!("Keeping the m3u playlist at {out_path_m3u}, stopping the download.");
+            return DlOutcome::Fatal;
+        }
+    };
+    if !ffmpeg.status.success() {
+        println!("FFMPEG stitching failed with {}!", ffmpeg.status);
+        println!(
+            "FFMPEG said: {}",
+            String::from_utf8_lossy(&ffmpeg.stderr).trim()
+        );
+        println!("Deleting the broken aac and the m3u playlist.");
+        fs::remove_file(&out_path_aac).ok();
+        fs::remove_file(out_path_m3u).ok();
+        return DlOutcome::Skipped;
+    }
     println!("Stitching successful, deleting m3u playlist.");
-    fs::remove_file(out_path_m3u).expect("Removing m3u playlist somehow failed!");
+    if let Err(e) = fs::remove_file(&out_path_m3u) {
+        println!("Removing m3u playlist {out_path_m3u} failed: {e}");
+    }
+    DlOutcome::Done
 }
 
-pub async fn dl_aac_from_simple(key: &str, track: &SCSimplifiedTrack, no_ffmpeg: bool) {
+pub async fn dl_aac_from_simple(
+    key: &str,
+    track: &SCSimplifiedTrack,
+    no_ffmpeg: bool,
+) -> DlOutcome {
     println!("Simplified track gotten, requesting full track!");
-    let full_track = get_track_by_id(key, track.id).await;
-    if full_track.is_none() {
+    let Some(full_track) = get_track_by_id(key, track.id).await else {
         println!(
             "Failed to get full track ({}) from its id, skipping",
             track.id
         );
-        return;
-    }
-    print_track_metadata(full_track.as_ref().unwrap());
-    dl_aac(key, &full_track.unwrap(), no_ffmpeg).await
+        return DlOutcome::Skipped;
+    };
+    print_track_metadata(&full_track);
+    dl_aac(key, &full_track, no_ffmpeg).await
 }
 
 pub async fn dl_playlist_aac(key: &str, playlist: &SCPlaylist, no_ffmpeg: bool) {
     println!("Downloading playlist to aac's!");
-    for track in &playlist.tracks {
-        dl_aac_from_simple(key, track, no_ffmpeg).await
+    let total = playlist.tracks.len();
+    let mut done = 0;
+    let mut skipped = 0;
+    for (i, track) in playlist.tracks.iter().enumerate() {
+        println!("[{} of {total}, track {}]", i + 1, track.id);
+        match dl_aac_from_simple(key, track, no_ffmpeg).await {
+            DlOutcome::Done => done += 1,
+            DlOutcome::Skipped => skipped += 1,
+            DlOutcome::Fatal => {
+                skipped += 1;
+                println!("Stopping, {} tracks left undownloaded.", total - i - 1);
+                break;
+            }
+        }
     }
+    println!("Playlist done: {done} downloaded, {skipped} skipped, out of {total}.");
 }
