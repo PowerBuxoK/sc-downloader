@@ -1,3 +1,5 @@
+use axum::extract::Path;
+
 use crate::scapi::{SCPlaylist, SCSimplifiedTrack, SCTrack, get_track_by_id};
 
 use std::{
@@ -51,6 +53,12 @@ pub enum DlOutcome {
 
 pub async fn dl_aac(key: &str, track: &SCTrack, no_ffmpeg: bool) -> DlOutcome {
     let filename = track.gen_filename();
+    let ext = if no_ffmpeg { "m3u" } else { "aac" };
+    let out_path_aac = format!("./{filename}.{ext}");
+    if std::path::Path::new(&out_path_aac).exists() {
+        println!("Track {filename} already exists, skipping");
+        return DlOutcome::Skipped;
+    }
     let Some((m3u_link, _)) = track.getaac_dl(key).await else {
         return DlOutcome::Skipped;
     };

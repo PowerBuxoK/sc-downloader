@@ -14,6 +14,7 @@ use crate::{
     serve::serve_server,
 };
 
+mod download_queue;
 mod downloader;
 mod scapi;
 mod serve;
@@ -85,11 +86,11 @@ Usage:
                 need_arg(program, "byurl", "expected a soundcloud url");
             };
             let rt = tokio::runtime::Runtime::new().unwrap();
-            let track = rt
+            let response = rt
                 .block_on(scapi::sc_resolve_url(&sc_key(SCKEY_PATH), url))
                 .expect("Failed to get track/playlist by url");
             println!("Metadata: ");
-            match track {
+            match response {
                 Playlist(playlist) => {
                     print_playlist_metadata(&playlist);
                 }

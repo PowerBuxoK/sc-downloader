@@ -48,6 +48,7 @@ pub struct SCTrack {
 
 #[derive(Debug, Deserialize, Clone)]
 pub struct SCPlaylist {
+    pub id: u64,
     pub title: String,
     pub artwork_url: Option<String>,
     pub description: Option<String>,
